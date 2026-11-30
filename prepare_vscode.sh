@@ -283,6 +283,23 @@ MenuRegistry.appendMenuItem(MenuId.CommandCenter, {
 });
 QAL_EOF
 grep -q 'qalToggleSideBar' src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: sidebar toggle button"; exit 1; }
+# 2b) Full-window sign-up screen (QAL Studio needs an account, like Cursor). The QAL extension switches Zen Mode on and off
+#     through this command, because an extension cannot read whether Zen Mode is currently on (the check is done here, with
+#     the "inZenMode" context key, so the switch is deterministic and never toggles the wrong way).
+cat >> src/vs/workbench/browser/actions/layoutActions.ts <<'QAL_EOF'
+
+// QAL Studio: deterministic Zen Mode switch for the account sign-up screen
+registerAction2(class QalAccountGateAction extends Action2 {
+	constructor() {
+		super({ id: 'qal.workbench.setGate', title: localize2('qalAccountGate', "QAL: Account Gate"), f1: false });
+	}
+	run(accessor: ServicesAccessor, on?: boolean): void {
+		const inZen = !!accessor.get(IContextKeyService).getContextKeyValue<boolean>('inZenMode');
+		if ((on === true) !== inZen) { accessor.get(ICommandService).executeCommand('workbench.action.toggleZenMode'); }
+	}
+});
+QAL_EOF
+grep -q 'qal.workbench.setGate' src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: account gate command"; exit 1; }
 # 3) No Accounts icon in the title bar until QAL accounts exist.
 replace 's#(ACCOUNTS_VISIBILITY_PREFERENCE_KEY, StorageScope\.PROFILE, )true\)#\1false)#' src/vs/workbench/browser/parts/globalCompositeBar.ts
 grep -q 'StorageScope.PROFILE, false' src/vs/workbench/browser/parts/globalCompositeBar.ts || { echo "QAL patch failed: accounts icon"; exit 1; }
