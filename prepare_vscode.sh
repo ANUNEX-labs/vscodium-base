@@ -300,6 +300,12 @@ registerAction2(class QalAccountGateAction extends Action2 {
 });
 QAL_EOF
 grep -q 'qal.workbench.setGate' src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: account gate command"; exit 1; }
+
+# 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
+#     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not
+#     read configurationDefaults from product.json, so the default is changed in the source. People can still turn it off.
+replace '/\[ChatAIDisabledSettingId\]: \{/,/\},/ s#default: false,#default: true,#' src/vs/workbench/contrib/chat/browser/chat.shared.contribution.ts
+awk '/\[ChatAIDisabledSettingId\]: \{/{f=1} f&&/default: true,/{ok=1} f&&/\},/{f=0} END{exit !ok}' src/vs/workbench/contrib/chat/browser/chat.shared.contribution.ts || { echo "QAL patch failed: stock AI UI default"; exit 1; }
 # 3) No Accounts icon in the title bar until QAL accounts exist.
 replace 's#(ACCOUNTS_VISIBILITY_PREFERENCE_KEY, StorageScope\.PROFILE, )true\)#\1false)#' src/vs/workbench/browser/parts/globalCompositeBar.ts
 grep -q 'StorageScope.PROFILE, false' src/vs/workbench/browser/parts/globalCompositeBar.ts || { echo "QAL patch failed: accounts icon"; exit 1; }
