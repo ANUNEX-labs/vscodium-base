@@ -10,6 +10,8 @@ else
 fi
 
 cp -f LICENSE vscode/LICENSE.txt
+# The installer's license page shows QAL's terms (like Cursor does). The MIT LICENSE.txt above is still shipped inside the app.
+cp -f qal-installer-license.txt vscode/LICENSE.installer.txt
 
 cd vscode || { echo "'vscode' dir not found"; exit 1; }
 
@@ -296,10 +298,23 @@ registerAction2(class QalAccountGateAction extends Action2 {
 	run(accessor: ServicesAccessor, on?: boolean): void {
 		const inZen = !!accessor.get(IContextKeyService).getContextKeyValue<boolean>('inZenMode');
 		if ((on === true) !== inZen) { accessor.get(ICommandService).executeCommand('workbench.action.toggleZenMode'); }
+		accessor.get(IWorkbenchLayoutService).mainContainer.ownerDocument.body.classList.toggle('qal-gate', on === true);
 	}
 });
 QAL_EOF
 grep -q 'qal.workbench.setGate' src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: account gate command"; exit 1; }
+# 2d) While the sign-up screen is up (body.qal-gate) the title bar shows only the window buttons, like Cursor's first screen.
+cat >> src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css <<'QAL_EOF'
+
+/* QAL Studio: the sign-up screen hides the menu, the command center and the title bar actions */
+body.qal-gate .monaco-workbench .part.titlebar .titlebar-left > *:not(.window-controls-container),
+body.qal-gate .monaco-workbench .part.titlebar .titlebar-center > *,
+body.qal-gate .monaco-workbench .part.titlebar .titlebar-right > *:not(.window-controls-container) {
+	display: none !important;
+}
+QAL_EOF
+grep -q 'body.qal-gate .monaco-workbench .part.titlebar' src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css || { echo "QAL patch failed: sign-up screen title bar"; exit 1; }
+grep -q "classList.toggle('qal-gate'" src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: sign-up screen class"; exit 1; }
 
 # 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
 #     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not

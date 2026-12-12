@@ -1,0 +1,11 @@
+By installing QAL Studio, you agree to our Terms of Service and Privacy Policy.
+
+Please review our Terms of Service at:
+https://qal-web.vercel.app/terms
+
+Please review our Privacy Policy at:
+https://qal-web.vercel.app/privacy
+
+QAL Studio is built on open-source software (VS Code and VSCodium, MIT License). Their license notices are kept in the LICENSE.txt file inside the installation folder.
+
+Click "I accept the agreement" below to continue with installation.
