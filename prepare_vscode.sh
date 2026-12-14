@@ -285,20 +285,56 @@ MenuRegistry.appendMenuItem(MenuId.CommandCenter, {
 });
 QAL_EOF
 grep -q 'qalToggleSideBar' src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: sidebar toggle button"; exit 1; }
-# 2b) Full-window sign-up screen (QAL Studio needs an account, like Cursor). The QAL extension switches Zen Mode on and off
-#     through this command, because an extension cannot read whether Zen Mode is currently on (the check is done here, with
-#     the "inZenMode" context key, so the switch is deterministic and never toggles the wrong way).
+# 2b) Full-window sign-up screen and onboarding (QAL Studio needs an account, like Cursor). While it is up, every part except the
+#     editor is hidden: side bar, activity bar, panel, secondary side bar, status bar and the editor tabs. This does NOT use Zen Mode
+#     (Zen Mode did not reliably hide the side bar at start-up). A guard hides any part that something tries to show during that time
+#     (a key press, a view that opens itself). When the screen goes away, the side bar, status bar and activity bar come back, and the
+#     panel and secondary side bar come back if they were open.
+replace 's#(return this\.setPanelHidden\(hidden\);)#\1\n\t\t\tcase Parts.STATUSBAR_PART:\n\t\t\t\treturn this.setStatusBarHidden(hidden);#' src/vs/workbench/browser/layout.ts
+grep -q 'case Parts.STATUSBAR_PART:' src/vs/workbench/browser/layout.ts || { echo "QAL patch failed: status bar in setPartHidden"; exit 1; }
+replace "s#import \\{ DisposableStore \\} from '../../../base/common/lifecycle.js';#import { DisposableStore, IDisposable } from '../../../base/common/lifecycle.js';#" src/vs/workbench/browser/actions/layoutActions.ts
+grep -q "DisposableStore, IDisposable" src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: IDisposable import"; exit 1; }
 cat >> src/vs/workbench/browser/actions/layoutActions.ts <<'QAL_EOF'
 
-// QAL Studio: deterministic Zen Mode switch for the account sign-up screen
+// QAL Studio: full-window account gate (sign-up screen and onboarding)
+const QAL_GATE_PARTS: string[] = [Parts.SIDEBAR_PART, Parts.AUXILIARYBAR_PART, Parts.PANEL_PART, Parts.ACTIVITYBAR_PART, Parts.STATUSBAR_PART];
+const qalGate: { active: boolean; tabs: IDisposable | undefined; guard: IDisposable | undefined; wasPanel: boolean; wasAux: boolean } = { active: false, tabs: undefined, guard: undefined, wasPanel: false, wasAux: false };
 registerAction2(class QalAccountGateAction extends Action2 {
 	constructor() {
 		super({ id: 'qal.workbench.setGate', title: localize2('qalAccountGate', "QAL: Account Gate"), f1: false });
 	}
 	run(accessor: ServicesAccessor, on?: boolean): void {
-		const inZen = !!accessor.get(IContextKeyService).getContextKeyValue<boolean>('inZenMode');
-		if ((on === true) !== inZen) { accessor.get(ICommandService).executeCommand('workbench.action.toggleZenMode'); }
-		accessor.get(IWorkbenchLayoutService).mainContainer.ownerDocument.body.classList.toggle('qal-gate', on === true);
+		const layout = accessor.get(IWorkbenchLayoutService);
+		const groups = accessor.get(IEditorGroupsService);
+		const body = layout.mainContainer.ownerDocument.body;
+		const hideAll = () => {
+			for (const part of QAL_GATE_PARTS) {
+				if (layout.isVisible(part as Parts)) { layout.setPartHidden(true, part as Parts); }
+			}
+		};
+		if (on === true) {
+			if (!qalGate.active) {
+				qalGate.active = true;
+				qalGate.wasPanel = layout.isVisible(Parts.PANEL_PART);
+				qalGate.wasAux = layout.isVisible(Parts.AUXILIARYBAR_PART);
+				qalGate.tabs = groups.mainPart.enforcePartOptions({ showTabs: 'none' });
+				qalGate.guard = layout.onDidChangePartVisibility(e => {
+					if (qalGate.active && e.visible && QAL_GATE_PARTS.includes(e.partId)) { layout.setPartHidden(true, e.partId as Parts); }
+				});
+			}
+			body.classList.add('qal-gate');
+			hideAll();
+		} else if (qalGate.active) {
+			qalGate.active = false;
+			qalGate.guard?.dispose(); qalGate.guard = undefined;
+			qalGate.tabs?.dispose(); qalGate.tabs = undefined;
+			body.classList.remove('qal-gate');
+			layout.setPartHidden(false, Parts.ACTIVITYBAR_PART);
+			layout.setPartHidden(false, Parts.SIDEBAR_PART);
+			layout.setPartHidden(false, Parts.STATUSBAR_PART);
+			if (qalGate.wasPanel) { layout.setPartHidden(false, Parts.PANEL_PART); }
+			if (qalGate.wasAux) { layout.setPartHidden(false, Parts.AUXILIARYBAR_PART); }
+		}
 	}
 });
 QAL_EOF
@@ -314,7 +350,7 @@ body.qal-gate .monaco-workbench .part.titlebar .titlebar-right > *:not(.window-c
 }
 QAL_EOF
 grep -q 'body.qal-gate .monaco-workbench .part.titlebar' src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css || { echo "QAL patch failed: sign-up screen title bar"; exit 1; }
-grep -q "classList.toggle('qal-gate'" src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: sign-up screen class"; exit 1; }
+grep -q "classList.add('qal-gate')" src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: sign-up screen class"; exit 1; }
 
 # 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
 #     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not
