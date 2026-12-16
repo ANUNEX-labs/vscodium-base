@@ -1,0 +1,180 @@
+name: QAL Studio - macOS (unsigned test build)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the installers to the public download page (a GitHub Release in ANUNEX-labs/qal-studio)'
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark that release as a pre-release (the website offers a stable release first)'
+        type: boolean
+        default: false
+
+env:
+  APP_NAME: QALStudio
+  ASSETS_REPOSITORY: ${{ github.repository }}
+  BINARY_NAME: qalstudio
+  DISABLE_UPDATE: yes
+  GH_REPO_PATH: ${{ github.repository }}
+  GITHUB_BRANCH: master
+  MAX_OLD_SPACE_SIZE: 12288
+  ORG_NAME: ${{ github.repository_owner }}
+  OS_NAME: osx
+  RELEASES_REPOSITORY: ANUNEX-labs/qal-studio
+  VERSIONS_REPOSITORY: ${{ github.repository_owner }}/versions
+  VSCODE_QUALITY: stable
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      VSCODE_ARCH: ${{ matrix.vscode_arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            vscode_arch: x64
+          - runner: macos-14
+            vscode_arch: arm64
+    outputs:
+      QAL_VERSION: ${{ env.QAL_VERSION }}
+      SHOULD_BUILD: ${{ env.SHOULD_BUILD }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Python 3
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+        if: env.VSCODE_ARCH == 'x64'
+
+      - name: Clone VSCode repo
+        run: . get_repo.sh
+
+      - name: Check existing VSCodium tags/releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: . check_tags.sh
+
+      - name: Fetch QAL core (private repo)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ANUNEX-labs/qal-core
+          ref: main
+          token: ${{ secrets.QAL_CORE_TOKEN }}
+          path: qal-core
+          persist-credentials: false
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Add QAL as a built-in extension
+        run: |
+          set -euo pipefail
+          dest="src/stable/extensions/qal"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          cp -r qal-core/vscode-extension/. "$dest/"
+          rm -rf "$dest/test" "$dest/scripts" "$dest/.vscode" "$dest/node_modules" "$dest/engine"
+          rm -f "$dest"/*.vsix
+          mkdir -p "$dest/engine"
+          cp -r qal-core/qal "$dest/engine/qal"
+          find "$dest" -name "__pycache__" -type d -prune -exec rm -rf {} +
+          # register the QAL color themes through VS Code's own theme extension and list them only once
+          node qal-core/vscode-extension/scripts/embed-themes.js vscode "$dest"
+          test -f "$dest/package.json"
+          test -f "$dest/package.nls.json"
+          test -f "$dest/engine/qal/engine.py"
+          echo "QAL_VERSION=$(node -p "require('./$dest/package.json').version")" >> "$GITHUB_ENV"
+          echo "QAL extension $(node -p "require('./$dest/package.json').version") added as built-in"
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHOULD_BUILD_REH: no
+          SHOULD_BUILD_REH_WEB: no
+        run: ./build.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      # Without Apple certificates (CERTIFICATE_OSX_* secrets) the app is NOT signed or notarized and only a .zip is made (no .dmg).
+      - name: Prepare assets
+        env:
+          SHOULD_BUILD_REH: no
+          SHOULD_BUILD_REH_WEB: no
+          SHOULD_BUILD_CLI: no
+          CERTIFICATE_OSX_APP_PASSWORD: ${{ secrets.CERTIFICATE_OSX_APP_PASSWORD }}
+          CERTIFICATE_OSX_APPLE_ID: ${{ secrets.CERTIFICATE_OSX_APPLE_ID }}
+          CERTIFICATE_OSX_P12_DATA: ${{ secrets.CERTIFICATE_OSX_P12_DATA }}
+          CERTIFICATE_OSX_P12_PASSWORD: ${{ secrets.CERTIFICATE_OSX_P12_PASSWORD }}
+          CERTIFICATE_OSX_TEAM_ID: ${{ secrets.CERTIFICATE_OSX_TEAM_ID }}
+        run: ./prepare_assets.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Upload installers
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: qalstudio-macos-${{ matrix.vscode_arch }}
+          path: |
+            assets/*.zip
+            assets/*.dmg
+          if-no-files-found: error
+          retention-days: 1
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Clean up keychain
+        if: always()
+        run: |
+          KEYCHAIN=$RUNNER_TEMP/build.keychain
+          if [ -f "$KEYCHAIN" ]; then
+            security delete-keychain $KEYCHAIN
+          fi
+
+  release:
+    needs:
+      - build
+    if: ${{ !cancelled() && inputs.publish && needs.build.result == 'success' && needs.build.outputs.SHOULD_BUILD == 'yes' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      QAL_VERSION: ${{ needs.build.outputs.QAL_VERSION }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+
+      - name: Download the installers
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: qalstudio-macos-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish to the download page
+        env:
+          GH_TOKEN: ${{ secrets.QAL_RELEASE_TOKEN }}
+          REPO: ${{ env.RELEASES_REPOSITORY }}
+          DIST: dist
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          test -n "$QAL_VERSION" || { echo "QAL version is unknown"; exit 1; }
+          export TAG="v${QAL_VERSION}"
+          export TITLE="QAL Studio ${QAL_VERSION}"
+          export NOTES="QAL Studio ${QAL_VERSION}. Built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. These builds are not code-signed yet, so Windows may show \"Unknown publisher\" the first time."
+          bash .github/scripts/qal-publish-release.sh

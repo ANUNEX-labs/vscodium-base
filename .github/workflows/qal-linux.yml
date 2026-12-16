@@ -1,0 +1,347 @@
+name: QAL Studio - Linux (unsigned test build)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the installers to the public download page (a GitHub Release in ANUNEX-labs/qal-studio)'
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark that release as a pre-release (the website offers a stable release first)'
+        type: boolean
+        default: false
+
+env:
+  ACTIONS_ALLOW_UNSECURE_NODE_VERSION: true
+  APP_NAME: QALStudio
+  ASSETS_REPOSITORY: ${{ github.repository }}
+  BINARY_NAME: qalstudio
+  DISABLE_UPDATE: yes
+  GH_REPO_PATH: ${{ github.repository }}
+  GITHUB_BRANCH: master
+  ORG_NAME: ${{ github.repository_owner }}
+  OS_NAME: linux
+  RELEASES_REPOSITORY: ANUNEX-labs/qal-studio
+  VERSIONS_REPOSITORY: ${{ github.repository_owner }}/versions
+  VSCODE_QUALITY: stable
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      MS_COMMIT: ${{ env.MS_COMMIT }}
+      MS_TAG: ${{ env.MS_TAG }}
+      RELEASE_VERSION: ${{ env.RELEASE_VERSION }}
+      SHOULD_BUILD: ${{ env.SHOULD_BUILD }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+
+      - name: Clone VSCode repo
+        run: ./get_repo.sh
+
+      - name: Check existing VSCodium tags/releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHECK_ALL: yes
+        run: ./check_tags.sh
+
+  compile:
+    needs:
+      - check
+    runs-on: ubuntu-22.04
+    permissions: {}
+    env:
+      MS_COMMIT: ${{ needs.check.outputs.MS_COMMIT }}
+      MS_TAG: ${{ needs.check.outputs.MS_TAG }}
+      RELEASE_VERSION: ${{ needs.check.outputs.RELEASE_VERSION }}
+      SHOULD_BUILD: ${{ needs.check.outputs.SHOULD_BUILD }}
+      VSCODE_ARCH: x64
+    outputs:
+      BUILD_SOURCEVERSION: ${{ env.BUILD_SOURCEVERSION }}
+      QAL_VERSION: ${{ env.QAL_VERSION }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Setup GCC
+        uses: egor-tensin/setup-gcc@a2861a8b8538f49cf2850980acccf6b05a1b2ae4 # v2.0
+        with:
+          version: 10
+          platform: x64
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Setup Python 3
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Install libkrb5-dev
+        run: sudo apt-get update -y && sudo apt-get install -y libkrb5-dev
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Clone VSCode repo
+        run: ./get_repo.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Fetch QAL core (private repo)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ANUNEX-labs/qal-core
+          ref: main
+          token: ${{ secrets.QAL_CORE_TOKEN }}
+          path: qal-core
+          persist-credentials: false
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Add QAL as a built-in extension
+        run: |
+          set -euo pipefail
+          dest="src/stable/extensions/qal"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          cp -r qal-core/vscode-extension/. "$dest/"
+          rm -rf "$dest/test" "$dest/scripts" "$dest/.vscode" "$dest/node_modules" "$dest/engine"
+          rm -f "$dest"/*.vsix
+          mkdir -p "$dest/engine"
+          cp -r qal-core/qal "$dest/engine/qal"
+          find "$dest" -name "__pycache__" -type d -prune -exec rm -rf {} +
+          # register the QAL color themes through VS Code's own theme extension and list them only once
+          node qal-core/vscode-extension/scripts/embed-themes.js vscode "$dest"
+          test -f "$dest/package.json"
+          test -f "$dest/package.nls.json"
+          test -f "$dest/engine/qal/engine.py"
+          echo "QAL_VERSION=$(node -p "require('./$dest/package.json').version")" >> "$GITHUB_ENV"
+          echo "QAL extension $(node -p "require('./$dest/package.json').version") added as built-in"
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Build
+        env:
+          SHOULD_BUILD_REH: no
+          SHOULD_BUILD_REH_WEB: no
+        run: ./build.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Compress vscode artifact
+        run: |
+          find vscode -type f -not -path "*/node_modules/*" -not -path "vscode/.build/node/*" -not -path "vscode/.git/*" > vscode.txt
+          echo "vscode/.build/extensions/node_modules" >> vscode.txt
+          echo "vscode/.git" >> vscode.txt
+          tar -czf vscode.tar.gz -T vscode.txt
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Upload vscode artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vscode
+          path: ./vscode.tar.gz
+          retention-days: 1
+        if: env.SHOULD_BUILD == 'yes'
+
+  build:
+    needs:
+      - check
+      - compile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # arm64 can be added later with the same entry as in VSCodium's publish-stable-linux.yml (slug ARM64, image ...focal-arm64)
+          - slug: X64
+            vscode_arch: x64
+            npm_arch: x64
+            image: vscodium/vscodium-linux-build-agent:focal-x64
+    container:
+      image: ${{ matrix.image }}
+    env:
+      BUILD_SOURCEVERSION: ${{ needs.compile.outputs.BUILD_SOURCEVERSION }}
+      MS_COMMIT: ${{ needs.check.outputs.MS_COMMIT }}
+      MS_TAG: ${{ needs.check.outputs.MS_TAG }}
+      RELEASE_VERSION: ${{ needs.check.outputs.RELEASE_VERSION }}
+      SHOULD_BUILD: ${{ needs.check.outputs.SHOULD_BUILD }}
+      VSCODE_ARCH: ${{ matrix.vscode_arch }}
+    outputs:
+      RELEASE_VERSION: ${{ env.RELEASE_VERSION }}
+      SHOULD_BUILD: ${{ env.SHOULD_BUILD }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Install GH
+        run: ./build/linux/install_gh.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Check existing VSCodium tags/releases
+        env:
+          CHECK_REH: 'no'
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./check_tags.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Install dependencies
+        run: ./build/linux/deps.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Download vscode artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: vscode
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Build
+        id: build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          npm_config_arch: ${{ matrix.npm_arch }}
+        run: ./build/linux/package_bin.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Package binary
+        run: tar -czf vscode-bin.tar.gz -C "VSCode-linux-${VSCODE_ARCH}" .
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Upload binary (for the AppImage)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vscode-bin-${{ matrix.slug }}
+          path: ./vscode-bin.tar.gz
+          retention-days: 1
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Prepare assets
+        env:
+          SHOULD_BUILD_REH: 'no'
+          SHOULD_BUILD_REH_WEB: 'no'
+          VSCODE_SYSROOT_REPOSITORY: ${{ steps.build.outputs.VSCODE_SYSROOT_REPOSITORY }}
+          VSCODE_SYSROOT_VERSION: ${{ steps.build.outputs.VSCODE_SYSROOT_VERSION }}
+          VSCODE_SYSROOT_PREFIX: ${{ steps.build.outputs.VSCODE_SYSROOT_PREFIX }}
+        run: ./prepare_assets.sh
+        if: env.SHOULD_BUILD == 'yes'
+
+      - name: Upload installers (.deb and .rpm)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: qalstudio-linux-packages-${{ matrix.slug }}
+          path: |
+            assets/*.deb
+            assets/*.rpm
+          if-no-files-found: error
+          retention-days: 1
+        if: env.SHOULD_BUILD == 'yes'
+
+  appimage:
+    needs:
+      - check
+      - build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container: ghcr.io/pkgforge-dev/archlinux:v2026.08.31
+    env:
+      RELEASE_VERSION: ${{ needs.build.outputs.RELEASE_VERSION }}
+    if: needs.build.outputs.SHOULD_BUILD == 'yes'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup jq
+        uses: vegardit/gha-setup-jq@fae9c6aa0b21dbe5bd3b77d280cf142e0a0a65b4 # 1.1.0
+
+      - name: Install GH
+        run: ./build/linux/install_gh.sh
+
+      - name: Preparing Container
+        uses: pkgforge-dev/anylinux-setup-action@b2d1ce4216f71162e00ae58fa11ee9aeb723d0d5 # v5
+
+      - name: Download vscode binary artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: vscode-bin-X64
+
+      - name: Make AppImage
+        run: ./build/linux/anylinux-appimage/build.sh
+
+      - name: Prepare assets
+        run: ./build/linux/anylinux-appimage/prepare_assets.sh
+
+      - name: Upload installer (AppImage)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: qalstudio-linux-appimage-x64
+          path: assets/*.AppImage
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs:
+      - check
+      - compile
+      - build
+      - appimage
+    if: ${{ !cancelled() && inputs.publish && needs.build.result == 'success' && needs.build.outputs.SHOULD_BUILD == 'yes' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      QAL_VERSION: ${{ needs.compile.outputs.QAL_VERSION }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+
+      - name: Download the installers
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: qalstudio-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish to the download page
+        env:
+          GH_TOKEN: ${{ secrets.QAL_RELEASE_TOKEN }}
+          REPO: ${{ env.RELEASES_REPOSITORY }}
+          DIST: dist
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          test -n "$QAL_VERSION" || { echo "QAL version is unknown"; exit 1; }
+          export TAG="v${QAL_VERSION}"
+          export TITLE="QAL Studio ${QAL_VERSION}"
+          export NOTES="QAL Studio ${QAL_VERSION}. Built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. These builds are not code-signed yet, so Windows may show \"Unknown publisher\" the first time."
+          bash .github/scripts/qal-publish-release.sh

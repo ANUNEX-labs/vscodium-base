@@ -1,7 +1,16 @@
 name: QAL Studio - Windows (unsigned test build)
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the installers to the public download page (a GitHub Release in ANUNEX-labs/qal-studio)'
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark that release as a pre-release (the website offers a stable release first)'
+        type: boolean
+        default: false
 
 env:
   APP_NAME: QALStudio
@@ -14,6 +23,7 @@ env:
   VERSIONS_REPOSITORY: ${{ github.repository_owner }}/versions
   VSCODE_QUALITY: stable
   DISABLE_UPDATE: yes
+  RELEASES_REPOSITORY: ANUNEX-labs/qal-studio
 
 jobs:
   check:
@@ -56,6 +66,7 @@ jobs:
       VSCODE_ARCH: x64
     outputs:
       BUILD_SOURCEVERSION: ${{ env.BUILD_SOURCEVERSION }}
+      QAL_VERSION: ${{ env.QAL_VERSION }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,6 +118,7 @@ jobs:
           test -f "$dest/package.json"
           test -f "$dest/package.nls.json"
           test -f "$dest/engine/qal/engine.py"
+          echo "QAL_VERSION=$(node -p "require('./$dest/package.json').version")" >> "$GITHUB_ENV"
           echo "QAL extension $(node -p "require('./$dest/package.json').version") added as built-in"
         if: env.SHOULD_BUILD == 'yes'
 
@@ -210,3 +222,42 @@ jobs:
           if-no-files-found: error
           retention-days: 1
         if: env.SHOULD_BUILD == 'yes'
+
+  release:
+    needs:
+      - check
+      - compile
+      - build
+    if: ${{ inputs.publish && needs.check.outputs.SHOULD_BUILD == 'yes' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      QAL_VERSION: ${{ needs.compile.outputs.QAL_VERSION }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.GITHUB_BRANCH }}
+          persist-credentials: false
+
+      - name: Download the installers
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: qalstudio-unsigned-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish to the download page
+        env:
+          GH_TOKEN: ${{ secrets.QAL_RELEASE_TOKEN }}
+          REPO: ${{ env.RELEASES_REPOSITORY }}
+          DIST: dist
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          test -n "$QAL_VERSION" || { echo "QAL version is unknown"; exit 1; }
+          export TAG="v${QAL_VERSION}"
+          export TITLE="QAL Studio ${QAL_VERSION}"
+          export NOTES="QAL Studio ${QAL_VERSION}. Built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. These builds are not code-signed yet, so Windows may show \"Unknown publisher\" the first time."
+          bash .github/scripts/qal-publish-release.sh
