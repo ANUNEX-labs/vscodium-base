@@ -10,7 +10,8 @@ else
 fi
 
 cp -f LICENSE vscode/LICENSE.txt
-# The installer's license page shows QAL's terms (like Cursor does). The MIT LICENSE.txt above is still shipped inside the app.
+# The installer's license page shows only QAL's own terms (like Cursor does). The MIT license text stays inside the app (LICENSE.txt and
+# ThirdPartyNotices.txt in the installation folder): the MIT license requires that notice to ship with the software, not to be shown on the installer page.
 cp -f qal-installer-license.txt vscode/LICENSE.installer.txt
 
 cd vscode || { echo "'vscode' dir not found"; exit 1; }
@@ -298,7 +299,7 @@ cat >> src/vs/workbench/browser/actions/layoutActions.ts <<'QAL_EOF'
 
 // QAL Studio: full-window account gate (sign-up screen and onboarding)
 const QAL_GATE_PARTS: string[] = [Parts.SIDEBAR_PART, Parts.AUXILIARYBAR_PART, Parts.PANEL_PART, Parts.ACTIVITYBAR_PART, Parts.STATUSBAR_PART];
-const qalGate: { active: boolean; tabs: IDisposable | undefined; guard: IDisposable | undefined; wasPanel: boolean; wasAux: boolean } = { active: false, tabs: undefined, guard: undefined, wasPanel: false, wasAux: false };
+const qalGate: { active: boolean; tabs: IDisposable | undefined; guard: IDisposable | undefined; wasPanel: boolean; wasAux: boolean; wasActivity: boolean } = { active: false, tabs: undefined, guard: undefined, wasPanel: false, wasAux: false, wasActivity: false };
 registerAction2(class QalAccountGateAction extends Action2 {
 	constructor() {
 		super({ id: 'qal.workbench.setGate', title: localize2('qalAccountGate', "QAL: Account Gate"), f1: false });
@@ -317,6 +318,8 @@ registerAction2(class QalAccountGateAction extends Action2 {
 				qalGate.active = true;
 				qalGate.wasPanel = layout.isVisible(Parts.PANEL_PART);
 				qalGate.wasAux = layout.isVisible(Parts.AUXILIARYBAR_PART);
+				// The activity bar part is only visible when its location is the left side. With the icons at the bottom/top it is hidden on purpose.
+				qalGate.wasActivity = layout.isVisible(Parts.ACTIVITYBAR_PART);
 				qalGate.tabs = groups.mainPart.enforcePartOptions({ showTabs: 'none' });
 				qalGate.guard = layout.onDidChangePartVisibility(e => {
 					if (qalGate.active && e.visible && QAL_GATE_PARTS.includes(e.partId)) { layout.setPartHidden(true, e.partId as Parts); }
@@ -329,7 +332,8 @@ registerAction2(class QalAccountGateAction extends Action2 {
 			qalGate.guard?.dispose(); qalGate.guard = undefined;
 			qalGate.tabs?.dispose(); qalGate.tabs = undefined;
 			body.classList.remove('qal-gate');
-			layout.setPartHidden(false, Parts.ACTIVITYBAR_PART);
+			// Bring back only what the gate hid. Showing the activity bar part when it is not on the left would leave an empty strip.
+			if (qalGate.wasActivity) { layout.setPartHidden(false, Parts.ACTIVITYBAR_PART); }
 			layout.setPartHidden(false, Parts.SIDEBAR_PART);
 			layout.setPartHidden(false, Parts.STATUSBAR_PART);
 			if (qalGate.wasPanel) { layout.setPartHidden(false, Parts.PANEL_PART); }
@@ -351,6 +355,26 @@ body.qal-gate .monaco-workbench .part.titlebar .titlebar-right > *:not(.window-c
 QAL_EOF
 grep -q 'body.qal-gate .monaco-workbench .part.titlebar' src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css || { echo "QAL patch failed: sign-up screen title bar"; exit 1; }
 grep -q "classList.add('qal-gate')" src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: sign-up screen class"; exit 1; }
+
+# 2b2) No separate "Agents" window. VS Code's Agents window has its own GitHub/Google/Apple sign-in and the VS Code logo. In QAL Studio every
+#      entry (command, key, menu, title bar) opens the QAL Agent instead: an extension panel that needs the QAL account (it shows the QAL
+#      sign-up screen when there is none) and has the QAL logo. The main process asks the window to run the command "qal.openAgent".
+awk '
+  /^\tasync openAgentsWindow\(windowId: number \| undefined, options\?: IOpenAgentsWindowOptions\): Promise<void> \{/ {
+    print "\tasync openAgentsWindow(_windowId: number | undefined, _options?: IOpenAgentsWindowOptions): Promise<void> {"
+    print "\t\t// QAL Studio: no separate Agents window. Open the QAL Agent (needs the QAL account) in the window the person is working in."
+    print "\t\tconst qalTarget = this.windowsMainService.getFocusedWindow() || this.windowsMainService.getLastActiveWindow();"
+    print "\t\tif (qalTarget) {"
+    print "\t\t\tqalTarget.sendWhenReady('"'"'vscode:runAction'"'"', CancellationToken.None, { id: '"'"'qal.openAgent'"'"', from: '"'"'qal'"'"' });"
+    print "\t\t\tqalTarget.focus();"
+    print "\t\t}"
+    print "\t}"
+    skip = 1; next }
+  skip && /^\t\}$/ { skip = 0; next }
+  !skip { print }
+' src/vs/platform/native/electron-main/nativeHostMainService.ts > nativeHostMainService.qal.tmp && mv nativeHostMainService.qal.tmp src/vs/platform/native/electron-main/nativeHostMainService.ts
+grep -q "id: 'qal.openAgent'" src/vs/platform/native/electron-main/nativeHostMainService.ts || { echo "QAL patch failed: Agents window redirect"; exit 1; }
+if grep -q "windowsMainService.openAgentsWindow" src/vs/platform/native/electron-main/nativeHostMainService.ts; then echo "QAL patch failed: Agents window still opens"; exit 1; fi
 
 # 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
 #     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not
