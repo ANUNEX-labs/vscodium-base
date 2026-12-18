@@ -39,7 +39,8 @@ jobs:
         include:
           - runner: macos-15-intel
             vscode_arch: x64
-          - runner: macos-14
+          # macos-14 is no longer offered ("The configuration 'macos-14-arm64-us-default' is not supported"): macos-15 is Apple silicon too
+          - runner: macos-15
             vscode_arch: arm64
     outputs:
       QAL_VERSION: ${{ env.QAL_VERSION }}
@@ -101,11 +102,14 @@ jobs:
           echo "QAL extension $(node -p "require('./$dest/package.json').version") added as built-in"
         if: env.SHOULD_BUILD == 'yes'
 
+      # The "tunnel" command-line tool (VS Code Remote Tunnels) is not part of QAL Studio. Skipping it saves about 14 minutes, and its build looked
+      # for "QALStudio.app" while the app bundle is called "QAL Studio.app" (the first macOS run stopped exactly there).
       - name: Build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHOULD_BUILD_REH: no
           SHOULD_BUILD_REH_WEB: no
+          SHOULD_BUILD_CLI: no
         run: ./build.sh
         if: env.SHOULD_BUILD == 'yes'
 
@@ -145,7 +149,7 @@ jobs:
   release:
     needs:
       - build
-    if: ${{ !cancelled() && inputs.publish && needs.build.result == 'success' && needs.build.outputs.SHOULD_BUILD == 'yes' }}
+    if: ${{ !cancelled() && inputs.publish && (needs.build.result == 'success' || needs.build.result == 'failure') }}   # also when only one of the two Mac builds worked
     runs-on: ubuntu-latest
     permissions:
       contents: read
