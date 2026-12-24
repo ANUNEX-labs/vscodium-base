@@ -376,6 +376,24 @@ awk '
 grep -q "id: 'qal.openAgent'" src/vs/platform/native/electron-main/nativeHostMainService.ts || { echo "QAL patch failed: Agents window redirect"; exit 1; }
 if grep -q "windowsMainService.openAgentsWindow" src/vs/platform/native/electron-main/nativeHostMainService.ts; then echo "QAL patch failed: Agents window still opens"; exit 1; fi
 
+# 2b3) Also cover the other ways in: --agents (Windows taskbar jump list), links, start-up restore.
+awk '
+  { print }
+  /this\.logService\.trace\(.windowsManager#openAgentsWindow.\);/ {
+    print "\t\tconst qalOnly: boolean = true;"
+    print "\t\tif (qalOnly) {"
+    print "\t\t\tconst qalWindows = await this.open({ ...openConfig, cli: { ...openConfig.cli, agents: false } });"
+    print "\t\t\tqalWindows[0]?.sendWhenReady('"'"'vscode:runAction'"'"', CancellationToken.None, { id: '"'"'qal.openAgent'"'"', from: '"'"'qal'"'"' });"
+    print "\t\t\treturn qalWindows;"
+    print "\t\t}"
+  }
+' src/vs/platform/windows/electron-main/windowsMainService.ts > qal.tmp && mv qal.tmp src/vs/platform/windows/electron-main/windowsMainService.ts
+sed -i -E "s/(isSessionsWindow: isWorkspaceIdentifier\(options\.workspace\).*),$/\1 \&\& process.execPath === '',/" src/vs/platform/windows/electron-main/windowsMainService.ts
+sed -i "/\/\/ Agents Window (hidden when AI features are disabled)/{n;s/ !== true) {/ !== true \&\& process.execPath === '') {/}" src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts
+grep -q "const qalOnly" src/vs/platform/windows/electron-main/windowsMainService.ts || { echo "QAL patch failed: openAgentsWindow"; exit 1; }
+grep -q "isSessionsWindow: isWorkspaceIdentifier.*execPath" src/vs/platform/windows/electron-main/windowsMainService.ts || { echo "QAL patch failed: sessions restore"; exit 1; }
+grep -q "!== true && process.execPath" src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts || { echo "QAL patch failed: jump list"; exit 1; }
+
 # 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
 #     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not
 #     read configurationDefaults from product.json, so the default is changed in the source. People can still turn it off.
