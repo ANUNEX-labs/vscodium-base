@@ -389,10 +389,10 @@ awk '
   }
 ' src/vs/platform/windows/electron-main/windowsMainService.ts > qal.tmp && mv qal.tmp src/vs/platform/windows/electron-main/windowsMainService.ts
 sed -i -E "s/(isSessionsWindow: isWorkspaceIdentifier\(options\.workspace\).*),$/\1 \&\& process.execPath === '',/" src/vs/platform/windows/electron-main/windowsMainService.ts
-sed -i "/\/\/ Agents Window (hidden when AI features are disabled)/{n;s/ !== true) {/ !== true \&\& process.execPath === '') {/}" src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts
+sed -i 's/"Agents Window"))*/&/; s/localize(.agentsWindow., "Agents Window")/"QAL Agent"/; s/localize(.openAgentsWindowDesc., "Opens the Agents Window")/"Opens QAL Agent"/' src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts
 grep -q "const qalOnly" src/vs/platform/windows/electron-main/windowsMainService.ts || { echo "QAL patch failed: openAgentsWindow"; exit 1; }
 grep -q "isSessionsWindow: isWorkspaceIdentifier.*execPath" src/vs/platform/windows/electron-main/windowsMainService.ts || { echo "QAL patch failed: sessions restore"; exit 1; }
-grep -q "!== true && process.execPath" src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts || { echo "QAL patch failed: jump list"; exit 1; }
+grep -q "title: \"QAL Agent\"" src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts || { echo "QAL patch failed: jump list"; exit 1; }
 
 # 2b4) QAL mark in the middle of the window while the editor starts.
 cat > qal-splash.ts <<'QALSPLASH'
@@ -409,6 +409,15 @@ QALSPLASH
 awk '{ print } /^\tfunction showSplash\(/ { while ((getline line < "qal-splash.ts") > 0) print line }' src/vs/code/electron-browser/workbench/workbench.ts > qal.tmp && mv qal.tmp src/vs/code/electron-browser/workbench/workbench.ts
 rm qal-splash.ts
 grep -q "const qalLogo" src/vs/code/electron-browser/workbench/workbench.ts || { echo "QAL patch failed: start-up logo"; exit 1; }
+
+# 2b5) A "QAL Agent" button beside the search box in the title bar.
+cat >> src/vs/workbench/browser/parts/titlebar/commandCenterControl.ts <<'QALBTN'
+
+MenuRegistry.appendMenuItem(MenuId.CommandCenter, {
+	command: { id: 'qal.openAgent', title: 'QAL Agent', icon: { id: 'comment-discussion' } },
+	order: 106
+});
+QALBTN
 
 # 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
 #     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not
