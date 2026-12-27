@@ -419,6 +419,38 @@ MenuRegistry.appendMenuItem(MenuId.CommandCenter, {
 });
 QALBTN
 
+# 2b6) Ask before closing a window while QAL Agent is working.
+cat > src/vs/workbench/browser/qalBusyGuard.ts <<'QALGUARD'
+/* QAL: the extension sets the context key qal.agentBusy while a task runs. */
+import { Disposable } from '../../base/common/lifecycle.js';
+import { IContextKeyService } from '../../platform/contextkey/common/contextkey.js';
+import { IDialogService } from '../../platform/dialogs/common/dialogs.js';
+import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../common/contributions.js';
+import { ILifecycleService } from '../services/lifecycle/common/lifecycle.js';
+
+class QalBusyGuard extends Disposable implements IWorkbenchContribution {
+	static readonly ID = 'workbench.contrib.qalBusyGuard';
+	constructor(
+		@ILifecycleService lifecycleService: ILifecycleService,
+		@IContextKeyService contextKeyService: IContextKeyService,
+		@IDialogService dialogService: IDialogService
+	) {
+		super();
+		this._register(lifecycleService.onBeforeShutdown(event => {
+			if (contextKeyService.getContextKeyValue<boolean>('qal.agentBusy') !== true) { return; }
+			event.veto(dialogService.confirm({
+				message: 'Agent is still working',
+				detail: 'Closing now stops the current task.',
+				primaryButton: 'Close'
+			}).then(result => !result.confirmed), 'veto.qalAgent');
+		}));
+	}
+}
+registerWorkbenchContribution2(QalBusyGuard.ID, QalBusyGuard, WorkbenchPhase.AfterRestored);
+QALGUARD
+printf "\nimport './browser/qalBusyGuard.js';\n" >> src/vs/workbench/workbench.common.main.ts
+grep -q "qalBusyGuard" src/vs/workbench/workbench.common.main.ts || { echo "QAL patch failed: busy guard"; exit 1; }
+
 # 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
 #     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not
 #     read configurationDefaults from product.json, so the default is changed in the source. People can still turn it off.
