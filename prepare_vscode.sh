@@ -250,7 +250,7 @@ fi
 replace "s|\\[\\/\\* BUILTIN_ANNOUNCEMENTS \\*\\/\\]|$( tr -d '\n' < ../announcements-builtin.json )|" src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts
 
 ../undo_telemetry.sh
-sed -i 's|Editing evolved|Quantum, abstracted.|' src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts || true
+sed -i.bak 's|Editing evolved|Quantum, abstracted.|' src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts || true
 
 # QAL Studio: the stock Welcome page is replaced by the welcome page of the built-in QAL extension.
 # 1) Help > Welcome (and the Welcome command) opens the QAL welcome page.
@@ -388,8 +388,8 @@ awk '
     print "\t\t}"
   }
 ' src/vs/platform/windows/electron-main/windowsMainService.ts > qal.tmp && mv qal.tmp src/vs/platform/windows/electron-main/windowsMainService.ts
-sed -i -E "s/(isSessionsWindow: isWorkspaceIdentifier\(options\.workspace\).*),$/\1 \&\& process.execPath === '',/" src/vs/platform/windows/electron-main/windowsMainService.ts
-sed -i 's/"Agents Window"))*/&/; s/localize(.agentsWindow., "Agents Window")/"QAL Agent"/; s/localize(.openAgentsWindowDesc., "Opens the Agents Window")/"Opens QAL Agent"/' src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts
+sed -i.bak -E "s/(isSessionsWindow: isWorkspaceIdentifier\(options\.workspace\).*),$/\1 \&\& process.execPath === '',/" src/vs/platform/windows/electron-main/windowsMainService.ts
+sed -i.bak 's/"Agents Window"))*/&/; s/localize(.agentsWindow., "Agents Window")/"QAL Agent"/; s/localize(.openAgentsWindowDesc., "Opens the Agents Window")/"Opens QAL Agent"/' src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts
 grep -q "const qalOnly" src/vs/platform/windows/electron-main/windowsMainService.ts || { echo "QAL patch failed: openAgentsWindow"; exit 1; }
 grep -q "isSessionsWindow: isWorkspaceIdentifier.*execPath" src/vs/platform/windows/electron-main/windowsMainService.ts || { echo "QAL patch failed: sessions restore"; exit 1; }
 grep -q "title: \"QAL Agent\"" src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts || { echo "QAL patch failed: jump list"; exit 1; }
@@ -448,37 +448,40 @@ if [[ "${OS_NAME}" == "linux" ]]; then
   # as we are renaming the application to vscodium
   # we need to edit a line in the post install template
   if [[ "${VSCODE_QUALITY}" == "insider" ]]; then
-    sed -i "s/code-oss/codium-insiders/" resources/linux/debian/postinst.template
+    sed -i.bak "s/code-oss/codium-insiders/" resources/linux/debian/postinst.template
   else
-    sed -i "s/code-oss/codium/" resources/linux/debian/postinst.template
+    sed -i.bak "s/code-oss/codium/" resources/linux/debian/postinst.template
   fi
 
   # fix the packages metadata
   # code.appdata.xml
-  sed -i 's|Visual Studio Code|VSCodium|g' resources/linux/code.appdata.xml
-  sed -i 's|https://code.visualstudio.com/docs/setup/linux|https://github.com/VSCodium/vscodium#download-install|' resources/linux/code.appdata.xml
-  sed -i 's|https://code.visualstudio.com/home/home-screenshot-linux-lg.png|https://vscodium.com/img/vscodium.png|' resources/linux/code.appdata.xml
-  sed -i 's|https://code.visualstudio.com|https://vscodium.com|' resources/linux/code.appdata.xml
+  sed -i.bak 's|Visual Studio Code|VSCodium|g' resources/linux/code.appdata.xml
+  sed -i.bak 's|https://code.visualstudio.com/docs/setup/linux|https://github.com/VSCodium/vscodium#download-install|' resources/linux/code.appdata.xml
+  sed -i.bak 's|https://code.visualstudio.com/home/home-screenshot-linux-lg.png|https://vscodium.com/img/vscodium.png|' resources/linux/code.appdata.xml
+  sed -i.bak 's|https://code.visualstudio.com|https://vscodium.com|' resources/linux/code.appdata.xml
 
   # control.template
-  sed -i 's|Microsoft Corporation <vscode-linux@microsoft.com>|VSCodium Team https://github.com/VSCodium/vscodium/graphs/contributors|'  resources/linux/debian/control.template
-  sed -i 's|Visual Studio Code|VSCodium|g' resources/linux/debian/control.template
-  sed -i 's|https://code.visualstudio.com/docs/setup/linux|https://github.com/VSCodium/vscodium#download-install|' resources/linux/debian/control.template
-  sed -i 's|https://code.visualstudio.com|https://vscodium.com|' resources/linux/debian/control.template
+  sed -i.bak 's|Microsoft Corporation <vscode-linux@microsoft.com>|VSCodium Team https://github.com/VSCodium/vscodium/graphs/contributors|'  resources/linux/debian/control.template
+  sed -i.bak 's|Visual Studio Code|VSCodium|g' resources/linux/debian/control.template
+  sed -i.bak 's|https://code.visualstudio.com/docs/setup/linux|https://github.com/VSCodium/vscodium#download-install|' resources/linux/debian/control.template
+  sed -i.bak 's|https://code.visualstudio.com|https://vscodium.com|' resources/linux/debian/control.template
 
   # code.spec.template
-  sed -i 's|Microsoft Corporation|VSCodium Team|' resources/linux/rpm/code.spec.template
-  sed -i 's|Visual Studio Code Team <vscode-linux@microsoft.com>|VSCodium Team https://github.com/VSCodium/vscodium/graphs/contributors|' resources/linux/rpm/code.spec.template
-  sed -i 's|Visual Studio Code|VSCodium|' resources/linux/rpm/code.spec.template
-  sed -i 's|https://code.visualstudio.com/docs/setup/linux|https://github.com/VSCodium/vscodium#download-install|' resources/linux/rpm/code.spec.template
-  sed -i 's|https://code.visualstudio.com|https://vscodium.com|' resources/linux/rpm/code.spec.template
+  sed -i.bak 's|Microsoft Corporation|VSCodium Team|' resources/linux/rpm/code.spec.template
+  sed -i.bak 's|Visual Studio Code Team <vscode-linux@microsoft.com>|VSCodium Team https://github.com/VSCodium/vscodium/graphs/contributors|' resources/linux/rpm/code.spec.template
+  sed -i.bak 's|Visual Studio Code|VSCodium|' resources/linux/rpm/code.spec.template
+  sed -i.bak 's|https://code.visualstudio.com/docs/setup/linux|https://github.com/VSCodium/vscodium#download-install|' resources/linux/rpm/code.spec.template
+  sed -i.bak 's|https://code.visualstudio.com|https://vscodium.com|' resources/linux/rpm/code.spec.template
 
   # snapcraft.yaml
-  sed -i 's|Visual Studio Code|VSCodium|' resources/linux/rpm/code.spec.template
+  sed -i.bak 's|Visual Studio Code|VSCodium|' resources/linux/rpm/code.spec.template
 elif [[ "${OS_NAME}" == "windows" ]]; then
   # code.iss
-  sed -i 's|https://code.visualstudio.com|https://github.com/ANUNEX-labs|' build/win32/code.iss
-  sed -i 's|Microsoft Corporation|ANUNEX|' build/win32/code.iss
+  sed -i.bak 's|https://code.visualstudio.com|https://github.com/ANUNEX-labs|' build/win32/code.iss
+  sed -i.bak 's|Microsoft Corporation|ANUNEX|' build/win32/code.iss
 fi
+
+# sed -i.bak works with both GNU (Linux, Windows) and BSD (macOS) sed; remove the backups it leaves.
+find src build resources -name "*.bak" -type f -delete 2>/dev/null || true
 
 cd ..
