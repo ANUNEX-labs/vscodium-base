@@ -451,6 +451,54 @@ QALGUARD
 printf "\nimport './browser/qalBusyGuard.js';\n" >> src/vs/workbench/workbench.common.main.ts
 grep -q "qalBusyGuard" src/vs/workbench/workbench.common.main.ts || { echo "QAL patch failed: busy guard"; exit 1; }
 
+# 2b7) The QAL Agent's own window looks like a separate app: no VS Code menu, search box, activity bar or status bar. Hiding
+#      parts there must not be saved as the person's settings, or the editor window would lose its status bar too.
+replace 's#(private updateLegacySettingsFromState<T extends StorageKeyType>\(key: RuntimeStateKey<T>, value: T\): void \{)#\1\n\t\tif (mainWindow.document.body.classList.contains("qal-agent")) { return; }#' src/vs/workbench/browser/layout.ts
+grep -q 'classList.contains("qal-agent")' src/vs/workbench/browser/layout.ts || { echo "QAL patch failed: agent window settings guard"; exit 1; }
+cat >> src/vs/workbench/browser/actions/layoutActions.ts <<'QAL_EOF'
+
+// QAL Studio: the agent's own window
+let qalAgentTabs: IDisposable | undefined;
+registerAction2(class QalAgentWindowAction extends Action2 {
+	constructor() {
+		super({ id: 'qal.workbench.setAgentWindow', title: localize2('qalAgentWindow', "QAL: Agent Window"), f1: false });
+	}
+	run(accessor: ServicesAccessor, on?: boolean, showTabs?: boolean): void {
+		const layout = accessor.get(IWorkbenchLayoutService);
+		const groups = accessor.get(IEditorGroupsService);
+		const body = layout.mainContainer.ownerDocument.body;
+		const chrome = [Parts.ACTIVITYBAR_PART, Parts.STATUSBAR_PART];
+		if (on === true) {
+			if (!body.classList.contains('qal-agent')) {
+				body.classList.add('qal-agent');
+				for (const part of [Parts.SIDEBAR_PART, Parts.AUXILIARYBAR_PART, Parts.PANEL_PART, ...chrome]) {
+					if (layout.isVisible(part as Parts)) { layout.setPartHidden(true, part as Parts); }
+				}
+			}
+			if (showTabs) { qalAgentTabs?.dispose(); qalAgentTabs = undefined; }
+			else if (!qalAgentTabs) { qalAgentTabs = groups.mainPart.enforcePartOptions({ showTabs: 'none' }); }
+		} else if (body.classList.contains('qal-agent')) {
+			qalAgentTabs?.dispose(); qalAgentTabs = undefined;
+			for (const part of chrome) { layout.setPartHidden(false, part as Parts); }
+			body.classList.remove('qal-agent');
+		}
+	}
+});
+QAL_EOF
+cat >> src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css <<'QAL_EOF'
+
+/* QAL Studio: the agent window keeps only the window buttons in its title bar */
+body.qal-agent .monaco-workbench .part.titlebar .titlebar-left > *:not(.window-controls-container),
+body.qal-agent .monaco-workbench .part.titlebar .titlebar-center > *,
+body.qal-agent .monaco-workbench .part.titlebar .titlebar-right > *:not(.window-controls-container) {
+	visibility: hidden;
+}
+QAL_EOF
+grep -q 'qal.workbench.setAgentWindow' src/vs/workbench/browser/actions/layoutActions.ts || { echo "QAL patch failed: agent window"; exit 1; }
+
+# 2b8) The "QAL Agent" entry in the Windows taskbar and Start menu uses the QAL icon, not VS Code's Agents icon.
+if [[ -f resources/win32/sessions.ico ]]; then cp -f resources/win32/code.ico resources/win32/sessions.ico; fi
+
 # 2c) Hide the stock AI UI (Copilot-based Chat and the Agents window). QAL Studio has its own agent (the QAL extension, "QAL: Open
 #     Agent"), so "Disable and hide built-in AI features" (chat.disableAIFeatures) is turned on by default. Desktop VS Code does not
 #     read configurationDefaults from product.json, so the default is changed in the source. People can still turn it off.
