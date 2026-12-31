@@ -127,6 +127,9 @@ jobs:
           test -f "$dest/package.json"
           test -f "$dest/package.nls.json"
           test -f "$dest/engine/qal/engine.py"
+          # the QAL Agent desktop app, started by the extension
+          node qal-core/agent-app/build.js "$dest/agent-bin" linux x64
+          test -f "$dest/agent-bin/agent.tar.gz"
           echo "QAL_VERSION=$(node -p "require('./$dest/package.json').version")" >> "$GITHUB_ENV"
           echo "QAL extension $(node -p "require('./$dest/package.json').version") added as built-in"
         if: env.SHOULD_BUILD == 'yes'
